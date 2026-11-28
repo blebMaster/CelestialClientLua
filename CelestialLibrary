@@ -2287,11 +2287,11 @@ function Library:CreateWindow(opts)
     end
 
     -- logo + name (top-left)
-    local logo = newLogo(win, topBar, 38)
-    logo.Position = UDim2.fromOffset(16, 13)
+    local logo = newLogo(win, topBar, 50)
+    logo.Position = UDim2.fromOffset(16, 18) -- было (16, 13): сдвинуто на 5 px вниз
     newText(win, "TextLabel", topBar, {
-        Name = "Title", Position = UDim2.fromOffset(62, 0), Size = UDim2.fromOffset(SIDE_W - 62, TOP_H),
-        Text = win.Name, TextSize = 17, Weight = Enum.FontWeight.Bold, TextTruncate = Enum.TextTruncate.AtEnd,
+        Name = "Title", Position = UDim2.fromOffset(72, 5), Size = UDim2.fromOffset(SIDE_W - 72, TOP_H),
+        Text = win.Name, TextSize = 20, Weight = Enum.FontWeight.Bold, TextTruncate = Enum.TextTruncate.AtEnd,
     })
 
     -- search (top-center)
