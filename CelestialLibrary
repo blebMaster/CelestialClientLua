@@ -165,6 +165,8 @@ local DEFAULT_THEME = {
     CardHover = Color3.fromRGB(20, 20, 25),
     Border = Color3.fromRGB(28, 28, 34),
     Divider = Color3.fromRGB(38, 38, 46),
+    HeaderFrom = Color3.fromRGB(93, 54, 98),   -- settings header gradient (sampled from the purple swatch)
+    HeaderTo = Color3.fromRGB(130, 40, 108),
     BorderHover = Color3.fromRGB(56, 48, 70),
     Accent = Color3.fromRGB(128, 66, 196),
     Accent2 = Color3.fromRGB(228, 76, 132),
@@ -1950,10 +1952,16 @@ function Feature:_ensureEntry()
         UDim2.fromOffset(x, y))
     self._entry = entry
 
+    -- rounded purple -> magenta bar at the top of the settings window
     local header = create("Frame", {
-        Name = "Header", Size = UDim2.new(1, 0, 0, HEADER_H), BackgroundTransparency = 1,
+        Name = "Header", Position = UDim2.fromOffset(4, 4), Size = UDim2.new(1, -8, 0, HEADER_H - 8),
+        BackgroundColor3 = WHITE, BorderSizePixel = 0,
     }, entry.Body)
-    local gear = newIcon(win, "Gear", header, 16, theme.Text)
+    corner(header, 9)
+    create("UIGradient", {
+        Color = ColorSequence.new(theme.HeaderFrom, theme.HeaderTo), Rotation = 0,
+    }, header)
+    local gear = newIcon(win, "Gear", header, 16, WHITE)
     gear.Frame.Position = UDim2.new(0, 22, 0.5, 0)
     newText(win, "TextLabel", header, {
         Position = UDim2.fromOffset(44, 0), Size = UDim2.new(1, -88, 1, 0), Text = self.Name, TextSize = 14,
@@ -1964,12 +1972,12 @@ function Feature:_ensureEntry()
         Name = "Close", AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -10, 0.5, 0),
         Size = UDim2.fromOffset(26, 26), BackgroundTransparency = 1, Text = "", AutoButtonColor = false,
     }, header)
-    local closeIcon = newIcon(win, "Close", closeBtn, 13, theme.TextMuted)
+    local closeIcon = newIcon(win, "Close", closeBtn, 13, WHITE)
     closeBtn.MouseEnter:Connect(function()
         closeIcon.Tint(theme.Text, true)
     end)
     closeBtn.MouseLeave:Connect(function()
-        closeIcon.Tint(theme.TextMuted, true)
+        closeIcon.Tint(WHITE, true)
     end)
     closeBtn.MouseButton1Click:Connect(function()
         self:CloseSettings()
