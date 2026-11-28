@@ -895,12 +895,15 @@ SettingTypes.Dropdown = {
 
         local list = create("ScrollingFrame", {
             Name = "Options", Position = UDim2.fromOffset(1, HEAD + 3), Size = UDim2.new(1, -2, 0, 0),
-            BackgroundColor3 = theme.Card, BorderSizePixel = 0, ScrollBarThickness = 2,
-            ScrollBarImageColor3 = theme.TextDim, CanvasSize = UDim2.new(),
+            BackgroundColor3 = WHITE, BorderSizePixel = 0, ScrollBarThickness = 2,
+            ScrollBarImageColor3 = WHITE, CanvasSize = UDim2.new(),
             AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollingDirection = Enum.ScrollingDirection.Y,
         }, row)
         corner(list, 8)
-        stroke(list, theme.Border, 1)
+        -- same purple -> magenta gradient as the settings header
+        create("UIGradient", {
+            Color = ColorSequence.new(theme.HeaderFrom, theme.HeaderTo), Rotation = 0,
+        }, list)
         padding(list, 4, 4, 4, 4)
         create("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder }, list)
 
