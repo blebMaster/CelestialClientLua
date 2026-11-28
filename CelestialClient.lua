@@ -1,5 +1,5 @@
 local Library = loadstring(game:HttpGet("https://raw.githubusercontent.com/blebMaster/CelestialClientLua/refs/heads/main/CelestialLibrary"))()
-
+local TargetESP = loadstring(game:HttpGet("https://raw.githubusercontent.com/blebMaster/CelestialClientLua/refs/heads/main/TargetESP.lua"))()
 
 
 local Players = game:GetService("Players")
@@ -7,14 +7,13 @@ local plr = Players.LocalPlayer
 local RunService = game:GetService("RunService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Lighting = game:GetService("Lighting")
-local PlayerScripts = Players.LocalPlayer.PlayerScripts.MC
-local World = require(PlayerScripts.World)
-local Controller = require(Players.LocalPlayer.PlayerScripts.MC.Controller)
-local Hands = require(PlayerScripts.Hands)
-local Net = require(PlayerScripts.Net)
-local Input = require(PlayerScripts.Input)
-local Config = require(ReplicatedStorage.MC.Config)
-
+local PlayerScripts = Players.LocalPlayer.PlayerScripts.Client
+local World = require(PlayerScripts.WorldView.World)
+local Controller = require(PlayerScripts.Player.Controller)
+local Hands = require(PlayerScripts.Player.Hands)
+local Net = require(PlayerScripts.Core.Net)
+local Input = require(PlayerScripts.Core.Input)
+local Config = require(ReplicatedStorage.GameShared.Settings.Config)
 local triggerBot = false
 local nextTriggerBotAtack = 0
 local TriggerBotAttackCooldown = 0.5
@@ -25,15 +24,29 @@ local HitBoxExpansion = 1
 local ReachDist = 0
 local AutoTotem = false
 local lastSwap = 0
-
+local WindchargeUnderfoot = false
+local WindchargeJumpBeforeUse = false
 
 local HttpService = game:GetService("HttpService")
-local CONFIG_FILE = "CelestialConfig.json"
 
-local Registry = {} 
-local ConfigData = {}
-local IsLoading = false
 
+local FOLDER = "CelestialConfigs"
+local EXT = ".json"
+
+local function ensureFolder()
+    if not isfolder(FOLDER) then
+        makefolder(FOLDER)
+    end
+end
+
+
+local function cleanName(name)
+    name = tostring(name or ""):gsub("[\\/:*?\"<>|]", "_"):gsub("^%s+", ""):gsub("%s+$", "")
+    if name == "" then
+        return nil
+    end
+    return name
+end
 
 local Window = Library:CreateWindow({
     Name = "Celestial",
@@ -54,6 +67,8 @@ local Window = Library:CreateWindow({
 local Utils = Window:AddSection({ Name = "Utils", Category = "Main" })
 local Combat = Window:AddSection({ Name = "Combat" })
 local Visual = Window:AddSection({ Name = "Visual" })
+local Configs = Window:AddSection({ Name = "Configs", Category = "Others" })
+TargetESP.Attach(Visual)
 
 for i, upval in ipairs(getupvalues(Net.send)) do
     if typeof(upval) == "function" then
@@ -65,135 +80,68 @@ for i, upval in ipairs(getupvalues(Net.send)) do
     end
 end
 
-function SaveConfig()
-    if IsLoading then return end
-    if writefile then
-        writefile(CONFIG_FILE, HttpService:JSONEncode(ConfigData))
-    end
-end
-
-function Register(id, obj, defaultVal)
-    Registry[id] = obj
-    ConfigData[id] = defaultVal
-    
-    if type(obj) == "table" and obj.SetKeybind then
-        local currentBind = obj:GetKeybind()
-        Registry[id .. "_Bind"] = obj
-        ConfigData[id .. "_Bind"] = currentBind and currentBind.Name or "NONE"
-    end
-    
-    return obj
-end
-
-local function LoadConfig()
-    if not (isfile and readfile and isfile(CONFIG_FILE)) then return end
-    local ok, decoded = pcall(function()
-        return HttpService:JSONDecode(readfile(CONFIG_FILE))
-    end)
-    if not ok or type(decoded) ~= "table" then return end
-
-    IsLoading = true
-    for key, value in pairs(decoded) do
-        local obj = Registry[key]
-        if obj then
-            if key:match("_Bind$") then
-                local bindKey = (value ~= "NONE") and Enum.KeyCode[value] or nil
-                obj:SetKeybind(bindKey, true)
-            elseif obj.Kind == "Keybind" then
-                local bindKey = (value ~= "NONE") and Enum.KeyCode[value] or nil
-                obj:Set(bindKey) 
-            else
-                obj:Set(value) 
-            end
-            ConfigData[key] = value
-        end
-    end
-    IsLoading = false
-end
 
 
 local TriggerBotFunc,OnlyCritsTriggerBotToggle,MaceAutoSwapToggle,MinALVSpeedSlider
-TriggerBotFunc = Register("TriggerBotFunc",Combat:AddFunction({
+TriggerBotFunc = Combat:AddFunction({
     Name = "Trigger Bot",
     Description = "Автоматически бьет цель при наведении",
     Callback = function(state)
-        ConfigData["TriggerBotFunc"] = state
-        SaveConfig()
         triggerBot = state
     end,
-}))
+})
 
-OnlyCritsTriggerBotToggle = Register("OnlyCritsTriggerBotToggle",TriggerBotFunc:AddToggle({
+OnlyCritsTriggerBotToggle = TriggerBotFunc:AddToggle({
     Name = "Only Crits",    
     Default = OnlyCritsForTriggerBot,
     Callback = function(value)
-        ConfigData["OnlyCritsTriggerBotToggle"] = value
-        SaveConfig()
         OnlyCritsForTriggerBot = value
     end,
-}))
+})
 
 
 
-MaceAutoSwapToggle = Register("MaceAutoSwapToggle",TriggerBotFunc:AddToggle({
+MaceAutoSwapToggle = TriggerBotFunc:AddToggle({
     Name = "Auto swaps to mace",
     Default = MaceAutoSwapTriggerBot,
     Callback = function(value)
-        ConfigData["MaceAutoSwapToggle"] = value
-        SaveConfig()
         MaceAutoSwapTriggerBot = value
     end,
-}))
+})
 
-HitBoxExpansionFunc = Register("HitBoxExpansionFunc",Combat:AddFunction({
+HitBoxExpansionFunc = Combat:AddFunction({
     Name = "Hitbox Size",
     Description = "меняет размер хитбоксов у сущностей",
     Callback = function(state)
-        ConfigData["HitBoxExpansionFunc"] = state
-        SaveConfig()
         if state then HitBoxExpansion = HitBoxExpansionSlider:Get() else HitBoxExpansion = 1 end
     end,
-    OnBind = function(key)
-        ConfigData["HitBoxExpansionFunc_Bind"] = key and key.Name or "NONE"
-        SaveConfig()
-    end
-}))
+})
 
 
-HitBoxExpansionSlider = Register("HitBoxExpansionSlider",HitBoxExpansionFunc:AddSlider({
+HitBoxExpansionSlider = HitBoxExpansionFunc:AddSlider({
     Name = "Size",
     Min = 1, Max = 5, Default = HitBoxExpansion, Increment = 1,
     Callback = function(value)
-        ConfigData["HitBoxExpansionSlider"] = value
-        SaveConfig()
         if HitBoxExpansionFunc:Get() then HitBoxExpansion = value end
     end,
-}))
+})
 
 
-ReachFunc = Register("ReachFunc",Combat:AddFunction({
+ReachFunc = Combat:AddFunction({
     Name = "Reach",
     Description = "меняет размер хитбоксов у сущностей",
     Callback = function(state)
-        ConfigData["ReachFunc"] = state
-        SaveConfig()
         if state then ReachDist = ReachSlider:Get() else ReachDist = 0 end
     end,
-    OnBind = function(key)
-        ConfigData["ReachFunc_Bind"] = key and key.Name or "NONE"
-        SaveConfig()
-    end
-}))
+})
 
-ReachSlider = Register("ReachSlider",ReachFunc:AddSlider({
+ReachSlider = ReachFunc:AddSlider({
     Name = "Distance",
     Min = 0, Max = 1.5, Default = ReachDist, Increment = 0.25,
     Callback = function(value)
-        ConfigData["ReachSlider"] = value
-        SaveConfig()
         if ReachFunc:Get() then ReachDist = value end
     end,
-}))
+})
 
 
 
@@ -285,53 +233,39 @@ RunService.RenderStepped:Connect(function()
 end)
 
 
-SpeedMultiplierFunc = Register("SpeedMultiplierFunc",Utils:AddFunction({
+SpeedMultiplierFunc = Utils:AddFunction({
     Name = "Speed Multiplier",
     Description = "изменяет скорость",
     Callback = function(state)
-        ConfigData["SpeedMultiplierFunc"] = state
-        SaveConfig()
          if state then 
             if plr.Character and plr.Character:GetAttribute("SpeedMult") then
                 plr.Character:SetAttribute("SpeedMult",SpeedMultiplierSlider:Get())
             end
         end
     end,
-    OnBind = function(key)
-        ConfigData["SpeedMultiplierFunc_Bind"] = key and key.Name or "NONE"
-        SaveConfig()
-    end
-}))
+})
 
-SpeedMultiplierSlider = Register("SpeedMultiplierSlider",SpeedMultiplierFunc:AddSlider({
+SpeedMultiplierSlider = SpeedMultiplierFunc:AddSlider({
     Name = "Size",
     Min = 1, Max = 3, Default = 1, Increment = 0.5,
     Callback = function(value)
-        ConfigData["SpeedMultiplierSlider"] = value
-        SaveConfig()
         if SpeedMultiplierFunc:Get() then 
             if plr.Character and plr.Character:GetAttribute("SpeedMult") then
                 plr.Character:SetAttribute("SpeedMult",value)
             end
          end
     end,
-}))
+})
 
 
 
-AutoTotemFunc = Register("AutoTotemFunc",Utils:AddFunction({
+AutoTotemFunc = Utils:AddFunction({
     Name = "Auto Totem",
     Description = "берёт тотем в правую руку если есть в хотбаре",
     Callback = function(state)
-        ConfigData["AutoTotemFunc"] = state
-        SaveConfig()
         AutoTotem = state
     end,
-    OnBind = function(key) 
-        ConfigData["AutoTotemFunc_Bind"] = key and key.Name or "NONE"
-        SaveConfig()
-    end
-}))
+})
 
 RunService.Heartbeat:Connect(function()
     if not AutoTotem then return end
@@ -363,29 +297,17 @@ RunService.Heartbeat:Connect(function()
     end
 end)
 
-ElytraSwapFunc = Register("ElytraSwapFunc",Utils:AddFunction({
+ElytraSwapFunc = Utils:AddFunction({
     Name = "Elytra Swap",
     Description = "При нажатии на горячую клавишу меняет броню на нагрудник/элитру",
-    Callback = function(state) 
-        ConfigData["PearlCatchFunc"] = state
-        SaveConfig()
-    end,
-    OnBind = function(key)
-        ConfigData["ElytraSwapFunc_Bind"] = key and key.Name or "NONE"
-        SaveConfig()
-    end
-}))
+})
 
-local ElytraSwapBind =  Register("ElytraSwapBind",ElytraSwapFunc:AddKeybind({
+local ElytraSwapBind =  ElytraSwapFunc:AddKeybind({
     Name = "Кнопка свапа",
     Pressed = function() 
         if ElytraSwapFunc:Get() then ElytraSwap() end
     end,
-    Callback = function(key) 
-        ConfigData["ElytraSwapBind"] = key and key.Name or "NONE"
-        SaveConfig()
-    end,
-}))
+})
 
 
 function ElytraSwap()
@@ -425,29 +347,17 @@ function ElytraSwap()
 })
 end
 
-FireworkBindFunc = Register("FireworkBindFunc",Utils:AddFunction({
+FireworkBindFunc = Utils:AddFunction({
     Name = "Firework Key Bind",
     Description = "При нажатии на горячую клавишу использует фейерверк",
-    Callback = function(state) 
-        ConfigData["PearlCatchFunc"] = state
-        SaveConfig()
-    end,
-    OnBind = function(key) 
-        ConfigData["FireworkBindFunc_Bind"] = key and key.Name or "NONE"
-        SaveConfig()
-    end
-}))
+})
 
-FireworkBind = Register("FireworkBind",FireworkBindFunc:AddKeybind({
+FireworkBind = FireworkBindFunc:AddKeybind({
     Name = "Кнопка активации",
-    Callback = function(key) 
-        ConfigData["FireworkBind"] = key and key.Name or "NONE"
-        SaveConfig()
-    end,
     Pressed = function() 
         if FireworkBindFunc:Get() then UseFirework() end
     end,
-}))
+})
 
 
 function UseFirework()
@@ -467,7 +377,7 @@ function UseFirework()
             if slot ~= prevSlot then
                 Hands.select(slot)
             end
-
+              
             Net.send({
                 a = "use",
                 hand = "main",
@@ -492,29 +402,17 @@ end
 
 
 
-PearlCatchFunc = Register("PearlCatchFunc",Utils:AddFunction({
+PearlCatchFunc = Utils:AddFunction({
     Name = "PearlCatch Key Bind",
     Description = "При нажатии на горячую клавишу делает pearl catch по направлению взгяда",
-    Callback = function(state) 
-        ConfigData["PearlCatchFunc"] = state
-        SaveConfig()
-    end,
-    OnBind = function(key)
-        ConfigData["PearlCatchFunc_Bind"] = key and key.Name or "NONE"
-        SaveConfig()
-    end
-}))
+})
 
-PearlCatchBind = Register("PearlCatchBind",PearlCatchFunc:AddKeybind({
+PearlCatchBind = PearlCatchFunc:AddKeybind({
     Name = "Кнопка активации",
-    Callback = function(key) 
-        ConfigData["PearlCatchBind"] = key and key.Name or "NONE"
-        SaveConfig()
-    end,
     Pressed = function() 
         if PearlCatchFunc:Get() then AutoPearlCatch() end
     end,
-}))
+})
 
 
 function AutoPearlCatch()
@@ -562,54 +460,86 @@ end
 
 
 
-WindchargeBindFunc = Register("WindchargeBindFunc",Utils:AddFunction({
+WindchargeBindFunc = Utils:AddFunction({
     Name = "Wind charge Key Bind",
     Description = "При нажатии на горячую клавишу использует заряд ветра",
-    Callback = function(state) 
-        ConfigData["WindchargeBindFunc"] = state
-        SaveConfig()
-    end,
-    OnBind = function(key) 
-        ConfigData["WindchargeBindFunc_Bind"] = key and key.Name or "NONE"
-        SaveConfig()
-    end
-}))
+})
 
-WindchargeBind = Register("WindchargeBind",WindchargeBindFunc:AddKeybind({
+WindchargeBind = WindchargeBindFunc:AddKeybind({
     Name = "Кнопка активации",
-    Callback = function(key) 
-        ConfigData["WindchargeBind"] = key and key.Name or "NONE"
-        SaveConfig()
-    end,
     Pressed = function() 
         if WindchargeBindFunc:Get() then  UseWindCharge() end
     end,
-}))
+})
+
+WindchargeUnderfootToggle = WindchargeBindFunc:AddToggle({
+    Name = "Auto Undefoot",    
+    Default = WindchargeUnderfoot,
+    Callback = function(value)
+        WindchargeUnderfoot = value
+    end,
+})
+
+WindchargeJumpBeforeUseToggle =WindchargeBindFunc:AddToggle({
+    Name = "Auto Jump",    
+    Default = WindchargeJumpBeforeUse,
+    Callback = function(value)
+        WindchargeJumpBeforeUse = value
+    end,
+})
 
 
-PearlBindFunc = Register("PearlBindFunc",Utils:AddFunction({
+
+function UseWindCharge()
+    local prevSlot = Hands.inv.selected
+    local windChargeSlot = getSlotByName("wind_charge")
+    if not windChargeSlot then 
+        Window:Notify({
+            title = "Wind Charge Bind",
+            content = "You dont have Wind Charges in hotbar",
+            duration = 5,
+        })
+        return
+    end
+    local Controllerlook = Controller.look()
+    if WindchargeUnderfoot then
+        Controllerlook = Vector3.new(0, -1, 0)
+        print(tostring(Controllerlook))
+    end  
+    if windChargeSlot ~= prevSlot then  Hands.select(windChargeSlot) end
+      
+
+    Net.send({
+        a = "use",
+        hand = "main",
+        look = Controllerlook,
+        item = "wind_charge",
+        pressMs = math.floor(os.clock() * 1000 + 0.5),
+        predictWind = false
+    })
+
+    if WindchargeJumpBeforeUse then
+    task.delay(0.2, function()
+        keytap(0x20)
+    end)
+    end
+    
+    Hands.select(prevSlot)
+end
+
+
+
+PearlBindFunc = Utils:AddFunction({
     Name = "Ender Pearl Key Bind",
     Description = "При нажатии на горячую клавишу использует жемчуг края",
-    Callback = function(state) 
-        ConfigData["PearlBindFunc"] = state
-        SaveConfig()
-    end,
-    OnBind = function(key) 
-        ConfigData["PearlBindFunc_Bind"] = key and key.Name or "NONE"
-        SaveConfig()
-    end
-}))
+})
 
-PearlBind = Register("PearlBind",PearlBindFunc:AddKeybind({
+PearlBind = PearlBindFunc:AddKeybind({
     Name = "Кнопка активации",
-    Callback = function(key) 
-        ConfigData["PearlBind"] = key and key.Name or "NONE"
-        SaveConfig()
-    end,
     Pressed = function() 
-        if PearlBindFunc:Get() then  UsePearl() end
+        if PearlBindFunc:Get() then UsePearl() end
     end,
-}))
+})
 
 
 
@@ -638,58 +568,109 @@ end
 
 
 
-function UseWindCharge()
-    local prevSlot = Hands.inv.selected
-    local windChargeSlot = getSlotByName("wind_charge")
-    if not windChargeSlot then 
-        Window:Notify({
-            title = "Wind Charge Bind",
-            content = "You dont have Wind Charges in hotbar",
-            duration = 5,
-        })
-        return
-    end
-    local Controllerlook = Controller.look()
-    if windChargeSlot ~= prevSlot then  Hands.select(windChargeSlot) end
-    Net.send({
-        a = "use",
-        hand = "main",
-        look = Controllerlook,
-        item = "wind_charge",
-        pressMs = math.floor(os.clock() * 1000 + 0.5),
-        predictWind = false
-    })
-    Hands.select(prevSlot)
-end
-
 local NightFunc, TimeSlider
-NightFunc = Register("NightFunc",Visual:AddFunction({
+NightFunc = Visual:AddFunction({
     Name = "Time Change",
     Description = "Меняет время суток на выбранное время",
     Callback = function(state)
-        ConfigData["NightFunc"] = state
-        SaveConfig()
         Lighting.ClockTime = state and TimeSlider:Get() or 14
     end,
-    OnBind = function(key) 
-        ConfigData["NightFunc_Bind"] = key and key.Name or "NONE"
-        SaveConfig()
-    end
-}))
+})
 
-TimeSlider = Register("TimeSlider",NightFunc:AddSlider({
+TimeSlider = NightFunc:AddSlider({
     Name = "Время",
     Min = 0, Max = 24, Default = 0, Increment = 1,
     Callback = function(value)
-        ConfigData["TimeSlider"] = value
-        SaveConfig()
         if NightFunc:Get() then
             Lighting.ClockTime = value
         end
     end,
-}))
+})
 
 
+local ConfigNameInput
+
+local SaveConfigButton = Configs:AddButton({
+    Name = "Сохранить конфиг",
+    Description = "Запоминает текущие настройки",
+    Callback = function()
+        saveConfig(ConfigNameInput:Get())
+        ConfigListDropdown:SetOptions(listConfigs())
+    end,
+})
+
+ConfigNameInput = SaveConfigButton:AddInput({
+    Name = "Название конфига",
+    Placeholder = "Введите текст...",
+    MaxLength = 20,
+})
+
+function saveConfig(name)
+    ensureFolder()
+    local file = cleanName(name)
+    if not file then
+        Window:Notify("Save Config Error", "пустое имя конфига")
+        return false
+    end
+    local ok, json = pcall(HttpService.JSONEncode, HttpService, Window:GetConfigSettings())
+    if not ok then
+        Window:Notify("Save Config Error", "не удалось записать")
+        return false
+    end
+    writefile(FOLDER .. "/" .. file .. EXT, json)
+    return true
+end
+
+
+local LoadConfigButton = Configs:AddButton({
+    Name = "Загрузить конфиг",
+    Description = "Загружает сохранённые настройки",
+    Callback = function()
+        loadConfig(ConfigListDropdown:Get())
+    end,
+})
+
+function loadConfig(name)
+    local path = FOLDER .. "/" .. cleanName(name) .. EXT
+    print(path)
+    if not isfile(path) then
+        print("Error файла нету")
+        Window:Notify("Load Config Error",  "файл не найден: " .. path, 7)
+        return
+    end
+    local ok, data = pcall(HttpService.JSONDecode, HttpService, readfile(path))
+    if not ok then
+        print("Error файл повреждён")
+        Window:Notify("Load Config Error",  "файл повреждён" , 5)
+        return
+    end
+    return Window:LoadConfig(data)
+end
+
+function listConfigs()
+    ensureFolder()
+    local names = {}
+    for _, path in ipairs(listfiles(FOLDER)) do
+        local file = path:match("([^/\\]+)$") -- только имя файла
+        if file and file:sub(-#EXT) == EXT then
+            names[#names + 1] = file:sub(1, -#EXT - 1)
+        end
+    end
+    table.sort(names)
+    return names
+end
+ConfigListDropdown = LoadConfigButton:AddDropdown({
+    Name = "Выбери конфиг",
+    Options = listConfigs(),
+})
+
+local UpdateConfigList = Configs:AddButton({
+    Name = "обновить список конфигов",
+    Description = "Принудительно обновляет список конфигов",
+    Callback = function()
+        ConfigListDropdown:SetOptions(listConfigs())
+    end,
+})
 
 function CharHaveWeapon()
     if not plr.Character then return false end
@@ -716,7 +697,24 @@ end
 
 
 
+function enableCanQueryForAllPlayers()
+	for _, player in ipairs(Players:GetPlayers()) do
+		local character = player.Character
+		if character then
+			for _, descendant in ipairs(character:GetDescendants()) do
+				if descendant:IsA("BasePart") then
+					descendant.CanQuery = true
+				end
+			end
+		end
+	end
+end
 
-LoadConfig()
+task.spawn(function()
+    while task.wait(2) do
+        enableCanQueryForAllPlayers()
+    end
+end)
+
 
 print("запущенно")
