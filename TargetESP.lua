@@ -36,7 +36,17 @@
     In the GUI, settings of the style that is not selected are hidden (Ghosts: trajectory, count, size, scanner
     tilt only for the Scanner trajectory; Circle: ring offset). Attach(section, { HideUnused = false }) keeps all.
 
-    Methods: :Start() :Stop() :IsRunning() :Set(key, value) :Get(key) :GetTarget() :Destroy()
+    Pin a player (e.g. for tests): the effect is shown on him REGARDLESS of the cursor. It works even when
+    the function is not started (Start): the effect then lives only as long as the pin.
+        fx:Pin(player, 5)      -- 5 seconds; Pin(player) / Pin(player, 0) = until Unpin()
+                               -- returns false when the player has no living character
+        fx:Unpin()             -- release (the effect fades out as usual)
+        fx:GetPinned()         -- the pinned Player or nil
+    A pin ignores TeamCheck / Filter and has priority over the player under the cursor. It ends by itself
+    when the time is over, the player dies or leaves.
+
+    Methods: :Start() :Stop() :IsRunning() :Pin(player, seconds) :Unpin() :GetPinned()
+             :Set(key, value) :Get(key) :GetTarget() :Destroy()
     Options (Config):
         Style        "Ghosts" | "Circle"   (default "Ghosts")
         CircleOffset studs      Circle: distance of the ring from the model (default 0.6)
@@ -163,16 +173,19 @@ function TargetESP.new(config)
     self._active = nil
     self._dying = {}
     self._conn = nil
+    self._enabled = false -- Start() was called: the player under the cursor is shown
+    self._pin = nil       -- Pin(): a player that is shown regardless of the cursor
     self._rayParams = RaycastParams.new()
     self._rayParams.FilterType = Enum.RaycastFilterType.Exclude
     return self
 end
 
+-- true between Start() and Stop() (a pin alone does not count)
 function TargetESP:IsRunning()
-    return self._conn ~= nil
+    return self._enabled
 end
 
-function TargetESP:Start()
+function TargetESP:_connect()
     if self._conn then
         return
     end
@@ -181,20 +194,87 @@ function TargetESP:Start()
     end)
 end
 
-function TargetESP:Stop()
+function TargetESP:_disconnect()
     if self._conn then
         self._conn:Disconnect()
         self._conn = nil
     end
+end
+
+function TargetESP:Start()
+    self._enabled = true
+    self:_connect()
+end
+
+function TargetESP:Stop()
+    self._enabled = false
+    if self._pin then
+        return -- the pinned player stays visible; the loop stops when the pin ends
+    end
+    self:_disconnect()
     self:_clear()
 end
 
 function TargetESP:Destroy()
+    self._pin = nil
     self:Stop()
     if self._folder then
         self._folder:Destroy()
         self._folder = nil
     end
+end
+
+-- target info of a player, or nil when he has no living character
+function TargetESP:_targetOf(player)
+    local char = player and player.Character
+    if not char or not char.Parent then
+        return nil
+    end
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    local root = char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart
+    if not hum or not root or hum.Health <= 0 then
+        return nil
+    end
+    return { Player = player, Character = char, Root = root, Humanoid = hum }
+end
+
+-- Shows the effect on this player regardless of the cursor.
+-- seconds: how long (nil or 0 = until Unpin()). Returns false when the player cannot be a target.
+function TargetESP:Pin(player, seconds)
+    if not self:_targetOf(player) then
+        return false
+    end
+    self._pin = { Player = player, Remaining = (seconds and seconds > 0) and seconds or nil }
+    self:_connect() -- works even when Start() was not called
+    return true
+end
+
+function TargetESP:Unpin()
+    self._pin = nil -- the effect lingers / fades out as usual, then the loop stops if nothing else needs it
+end
+
+function TargetESP:GetPinned()
+    return self._pin and self._pin.Player or nil
+end
+
+-- the pinned target for this frame (nil when there is no pin or it has ended)
+function TargetESP:_pinnedTarget(dt)
+    local pin = self._pin
+    if not pin then
+        return nil
+    end
+    if pin.Remaining then
+        pin.Remaining = pin.Remaining - dt
+        if pin.Remaining <= 0 then
+            self._pin = nil
+            return nil
+        end
+    end
+    local target = self:_targetOf(pin.Player)
+    if not target then
+        self._pin = nil -- he died / left
+    end
+    return target
 end
 
 function TargetESP:GetTarget()
@@ -704,7 +784,11 @@ function TargetESP:_step(dt)
     self._time = self._time + dt
     local cfg = self.Config
 
-    local target = self:_findTarget()
+    -- a pinned player is shown regardless of the cursor, otherwise the player under the cursor
+    local target = self:_pinnedTarget(dt)
+    if not target and self._enabled then
+        target = self:_findTarget()
+    end
     local active = self._active
 
     -- the current target died or left the game
@@ -739,6 +823,11 @@ function TargetESP:_step(dt)
             self:_destroyGroup(g)
             table.remove(self._dying, i)
         end
+    end
+
+    -- the loop was running only for a pin and nothing is left to show: stop it
+    if not self._enabled and not self._pin and not self._active and #self._dying == 0 then
+        self:_disconnect()
     end
 end
 
