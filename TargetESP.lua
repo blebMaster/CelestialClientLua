@@ -12,6 +12,11 @@
                   opaque near the ring and fades to transparent away from it; while the ring goes up the skirt
                   hangs below it, while it goes down the skirt stays above it.
 
+    Targeting rule: while an effect exists (also while it lingers after the cursor left and while it fades
+    out) another player cannot get the effect. It starts on someone else only after the previous effect has
+    finished completely. Hovering the same player again before it has finished keeps / brings back his effect.
+    (Pin() is an explicit command and switches at once.)
+
     The effect is only a marker: it works from a raycast under the cursor, so it is shown only when the
     player's character is really under the cursor (it does not show anything through walls).
 
@@ -66,7 +71,8 @@
         TeamCheck    boolean    do not show on teammates (default false)
         MaxDistance  studs      max distance of the cursor ray (default 500)
         Linger       seconds    how long the effect stays after the cursor leaves the target, then it
-                                fades out smoothly (default 1, 0 = start fading immediately)
+                                fades out smoothly (default 1, 0 = start fading immediately;
+                                the GUI slider goes up to 10)
         Filter       function(player) -> boolean, optional extra filter
 ]]
 
@@ -780,12 +786,26 @@ function TargetESP:_retire(g)
     table.insert(self._dying, g)
 end
 
+-- a fading group of the same player can be brought back instead of starting a second effect on him
+function TargetESP:_revive(target)
+    local style = self.Config.Style == "Circle" and "Circle" or "Ghosts"
+    for i, g in ipairs(self._dying) do
+        if g.Character == target.Character and g.Style == style then
+            table.remove(self._dying, i)
+            g.Dying = false -- its alpha simply starts to grow again from where it is
+            return g
+        end
+    end
+    return nil
+end
+
 function TargetESP:_step(dt)
     self._time = self._time + dt
     local cfg = self.Config
 
     -- a pinned player is shown regardless of the cursor, otherwise the player under the cursor
-    local target = self:_pinnedTarget(dt)
+    local pinned = self:_pinnedTarget(dt)
+    local target = pinned
     if not target and self._enabled then
         target = self:_findTarget()
     end
@@ -799,15 +819,37 @@ function TargetESP:_step(dt)
     end
 
     if target then
-        self._lastSeen = self._time
-        if not active or active.Character ~= target.Character then
-            if active then
+        if active then
+            if active.Character == target.Character then
+                self._lastSeen = self._time -- the cursor is still on the player with the effect
+            elseif pinned then
+                -- Pin is an explicit command: it switches at once, the previous effect fades out
                 self:_retire(active)
+                active = self:_spawn(target, 0)
+                self._active = active
+                self._lastSeen = self._time
             end
-            active = self:_spawn(target, 0)
-            self._active = active
+            -- otherwise another player is under the cursor while an effect exists: ignored,
+            -- the effect has to finish first (the Linger timer keeps running meanwhile)
+        else
+            local revived = self:_revive(target)
+            if revived then
+                active = revived
+                self._active = active
+                self._lastSeen = self._time
+            elseif #self._dying == 0 then
+                -- nothing is shown and nothing is fading out: a new effect may start
+                active = self:_spawn(target, 0)
+                self._active = active
+                self._lastSeen = self._time
+            end
+            -- else: the effect of another player is still fading out, wait until it has finished
         end
-    elseif active and self._time - self._lastSeen > cfg.Linger then
+    end
+
+    -- the cursor is not on the player with the effect (anywhere else or nowhere): after Linger it fades out
+    if active and not (target and target.Character == active.Character)
+        and self._time - self._lastSeen > cfg.Linger then
         self:_retire(active)
         self._active = nil
         active = nil
@@ -965,7 +1007,7 @@ function TargetESP.Attach(section, opts)
         Callback = function(v) fx:Set("ScannerTilt", v) end,
     })
     feature:AddSlider({
-        Name = names.Linger, Min = 0, Max = 3, Default = cfg.Linger, Increment = 0.1,
+        Name = names.Linger, Min = 0, Max = 10, Default = cfg.Linger, Increment = 0.1,
         Suffix = names.TrailSuffix,
         Callback = function(v) fx:Set("Linger", v) end,
     })
