@@ -84,12 +84,25 @@
                Custom setting types: add Serialize(setting) -> value and Deserialize(setting, raw) -> ok, value
                to Library.SettingTypes.MyType if their value is not a boolean / number / string.
 
+    Themes:    Window:AddThemesSection({ Name = "Themes", Icon = ..., Category = ... })
+                   -- built-in section: a button per theme (Classic, Bloody, Mint, Sky), the background of every
+                   -- button is the gradient of its theme; a click recolors EVERY gradient of the window
+               Window:SetTheme("Bloody") / Window:GetTheme()   -- the same from code ("Classic" is the default;
+                                                               -- unknown names mean Classic)
+               Window:OnThemeChanged(function(name, theme) end)   -- or CreateWindow({ OnThemeChange = fn })
+               CreateWindow({ ThemeName = "Mint" })       -- start with another theme
+               Library:AddTheme("Ocean", { Accent = Color3..., Accent2 = Color3... })  -- own theme (call before
+                                                                                       -- AddThemesSection)
+               The theme is part of the config: GetConfigSettings() returns { Version, Theme = "Mint", Sections }.
+               LoadConfig applies it (a config without Theme = Classic; skipCallback = true: no listeners).
+
     Dropdown:  click the pill -> list opens under it (scrolls after 6 items), click an option to pick it.
                dropdown:SetOptions({ "X", "Y" })  -- replace the list at runtime
     Input:     Callback fires when the field loses focus (Enter / click away); Live = true fires on every keystroke.
 
     Objects:
-        Window :GetConfigSettings() / :LoadConfig(cfg, skipCallback) / :AddSection(opts) / :AddDivider() / :Notify(title, text, duration, positive) / :Show() / :Hide() / :Toggle()
+        Window :GetConfigSettings() / :LoadConfig(cfg, skipCallback) / :SetTheme(name) / :GetTheme() / :AddThemesSection(opts)
+                :AddSection(opts) / :AddDivider() / :Notify(title, text, duration, positive) / :Show() / :Hide() / :Toggle()
                 :IsVisible() / :SetToggleKey(key) / :SelectSection(section) / :Destroy()
         Section:AddFunction(opts) / :AddButton(opts) / :SetIcon(icon, tint) / :Select()
         Feature:Set(state, silent) / :Get() / :Toggle() / :SetKeybind(key) / :GetKeybind()
@@ -178,6 +191,44 @@ local DEFAULT_THEME = {
     FontFamily = "rbxasset://fonts/families/Montserrat.json", -- has Cyrillic glyphs
 }
 
+-- Theme presets. Classic (the purple one) is the default of the library.
+Library.Themes = {
+    Classic = {
+        Accent = DEFAULT_THEME.Accent, Accent2 = DEFAULT_THEME.Accent2,
+        HeaderFrom = DEFAULT_THEME.HeaderFrom, HeaderTo = DEFAULT_THEME.HeaderTo,
+    },
+    Bloody = { -- red / black
+        Accent = Color3.fromRGB(92, 8, 18), Accent2 = Color3.fromRGB(226, 34, 52),
+        HeaderFrom = Color3.fromRGB(44, 8, 12), HeaderTo = Color3.fromRGB(118, 14, 28),
+    },
+    Mint = { -- lime / green
+        Accent = Color3.fromRGB(36, 148, 100), Accent2 = Color3.fromRGB(150, 214, 72),
+        HeaderFrom = Color3.fromRGB(28, 86, 64), HeaderTo = Color3.fromRGB(82, 138, 54),
+    },
+    Sky = { -- blue / light blue
+        Accent = Color3.fromRGB(36, 92, 212), Accent2 = Color3.fromRGB(72, 190, 244),
+        HeaderFrom = Color3.fromRGB(34, 62, 122), HeaderTo = Color3.fromRGB(44, 118, 170),
+    },
+}
+Library.ThemeList = { "Classic", "Bloody", "Mint", "Sky" } -- order of the buttons in the themes section
+
+-- Library:AddTheme("Ocean", { Accent = Color3..., Accent2 = Color3..., HeaderFrom = ..., HeaderTo = ... })
+-- (HeaderFrom / HeaderTo are optional). Call it before Window:AddThemesSection to get a button for it.
+function Library:AddTheme(name, colors)
+    assert(type(name) == "string" and name ~= "", "[CelestialLib] theme name must be a non-empty string")
+    assert(colors and colors.Accent and colors.Accent2, "[CelestialLib] a theme needs Accent and Accent2")
+    local black = Color3.new(0, 0, 0)
+    if Library.Themes[name] == nil then
+        table.insert(Library.ThemeList, name)
+    end
+    Library.Themes[name] = {
+        Accent = colors.Accent,
+        Accent2 = colors.Accent2,
+        HeaderFrom = colors.HeaderFrom or colors.Accent:Lerp(black, 0.55),
+        HeaderTo = colors.HeaderTo or colors.Accent2:Lerp(black, 0.55),
+    }
+end
+
 local DEFAULT_STRINGS = {
     Search = "Search function...",
     Enabled = "Enabled",
@@ -188,6 +239,9 @@ local DEFAULT_STRINGS = {
     BindNone = "NONE",
     Listening = "...",
     Pressed = "Executed",
+    Themes = "Themes",
+    ThemeSelected = "Selected",
+    ThemeApply = "Click to apply",
 }
 
 local KEY_NAMES = {
@@ -253,11 +307,22 @@ local function padding(inst, l, r, t, b)
     }, inst)
 end
 
-local function gradient(inst, theme, rotation)
-    return create("UIGradient", {
-        Color = ColorSequence.new(theme.Accent, theme.Accent2),
+-- Every theme gradient is registered in the window, so SetTheme can recolor all of them at once.
+-- kind "accent" = Accent -> Accent2 (cards, toggles, sliders...), kind "header" = HeaderFrom -> HeaderTo
+local function gradient(inst, theme, rotation, kind)
+    kind = kind or "accent"
+    local from, to = theme.Accent, theme.Accent2
+    if kind == "header" then
+        from, to = theme.HeaderFrom, theme.HeaderTo
+    end
+    local g = create("UIGradient", {
+        Color = ColorSequence.new(from, to),
         Rotation = rotation or 0,
     }, inst)
+    if theme._gradients then
+        theme._gradients[g] = kind
+    end
+    return g
 end
 
 local function tween(inst, info, props)
@@ -900,10 +965,8 @@ SettingTypes.Dropdown = {
             AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollingDirection = Enum.ScrollingDirection.Y,
         }, row)
         corner(list, 8)
-        -- same purple -> magenta gradient as the settings header
-        create("UIGradient", {
-            Color = ColorSequence.new(theme.HeaderFrom, theme.HeaderTo), Rotation = 0,
-        }, list)
+        -- same gradient as the settings header (follows the theme)
+        gradient(list, theme, 0, "header")
         padding(list, 4, 4, 4, 4)
         create("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder }, list)
 
@@ -1578,22 +1641,26 @@ local function configItems(win)
     local sections = {}
     local usedSections = {}
     for _, section in ipairs(win.Sections) do
-        local sectionItem = { Key = uniqueKey(usedSections, section.Name), Section = section, Features = {} }
-        local usedFeatures = {}
-        for _, feature in ipairs(section.Features) do
-            local featureItem = { Key = uniqueKey(usedFeatures, feature.Name), Feature = feature, Settings = {} }
-            local usedSettings = {}
-            for _, setting in ipairs(feature.Settings) do
-                local def = SettingTypes[setting.Kind]
-                if not (def and def.NoConfig) then
-                    featureItem.Settings[#featureItem.Settings + 1] = {
-                        Key = uniqueKey(usedSettings, setting.Name), Setting = setting,
-                    }
+        if not section.BuiltIn then -- the themes section is not part of configs
+            local sectionItem = { Key = uniqueKey(usedSections, section.Name), Section = section, Features = {} }
+            local usedFeatures = {}
+            for _, feature in ipairs(section.Features) do
+                if not feature.BuiltIn then
+                    local featureItem = { Key = uniqueKey(usedFeatures, feature.Name), Feature = feature, Settings = {} }
+                    local usedSettings = {}
+                    for _, setting in ipairs(feature.Settings) do
+                        local def = SettingTypes[setting.Kind]
+                        if not (def and def.NoConfig) then
+                            featureItem.Settings[#featureItem.Settings + 1] = {
+                                Key = uniqueKey(usedSettings, setting.Name), Setting = setting,
+                            }
+                        end
+                    end
+                    sectionItem.Features[#sectionItem.Features + 1] = featureItem
                 end
             end
-            sectionItem.Features[#sectionItem.Features + 1] = featureItem
+            sections[#sections + 1] = sectionItem
         end
-        sections[#sections + 1] = sectionItem
     end
     return sections
 end
@@ -1642,7 +1709,7 @@ function Window:GetConfigSettings()
         end
         sections[sectionItem.Key] = features
     end
-    return { Version = CONFIG_VERSION, Sections = sections }
+    return { Version = CONFIG_VERSION, Theme = self._themeName, Sections = sections }
 end
 
 -- Applies a table made by GetConfigSettings: settings, keybinds and the on/off state of every function.
@@ -1657,6 +1724,9 @@ function Window:LoadConfig(cfg, skipCallback)
     if type(cfg.Version) == "number" and cfg.Version > CONFIG_VERSION then
         warn("[CelestialLib] the config was made by a newer version of the library, loading what is understood")
     end
+
+    -- the theme: a config without a theme (or with an unknown one) means the default purple Classic
+    self:SetTheme(cfg.Theme, silent)
 
     for _, sectionItem in ipairs(configItems(self)) do
         local savedSection = cfg.Sections[sectionItem.Key]
@@ -1961,9 +2031,7 @@ function Feature:_ensureEntry()
         BackgroundColor3 = WHITE, BorderSizePixel = 0,
     }, entry.Body)
     corner(header, 9)
-    create("UIGradient", {
-        Color = ColorSequence.new(theme.HeaderFrom, theme.HeaderTo), Rotation = 0,
-    }, header)
+    gradient(header, theme, 0, "header")
     local gear = newIcon(win, "Gear", header, 16, WHITE)
     gear.Frame.Position = UDim2.new(0, 22, 0.5, 0)
     newText(win, "TextLabel", header, {
@@ -2178,7 +2246,70 @@ Button.Set = noState
 Button.Get = noState
 Button.Toggle = noState
 
-local function createFeature(section, opts, class, defaultName)
+-- Card of the built-in themes section: a button whose background is the gradient of the theme it applies.
+-- Its gradient has fixed colors (it is not registered, so SetTheme never recolors it).
+local function buildThemeCard(feature)
+    local win = feature.Window
+    local theme = win.Theme
+    local section = feature.Section
+    local def = Library.Themes[feature.ThemeName]
+
+    local card = create("TextButton", {
+        Name = feature.Name, BackgroundColor3 = WHITE, BorderSizePixel = 0, Text = "", AutoButtonColor = false,
+        LayoutOrder = section.Index * 1000 + #section.Features, Visible = false,
+    }, win.Content)
+    corner(card, 10)
+    create("UIGradient", { Color = ColorSequence.new(def.Accent, def.Accent2), Rotation = 0 }, card)
+    local cardStroke = stroke(card, WHITE, 1)
+    cardStroke.Transparency = 0.85
+    newText(win, "TextLabel", card, {
+        Position = UDim2.fromOffset(14, 10), Size = UDim2.new(1, -28, 0, 18), Text = feature.Name,
+        TextSize = 14, Weight = Enum.FontWeight.Bold, ZIndex = 2, TextTruncate = Enum.TextTruncate.AtEnd,
+    })
+    local desc = newText(win, "TextLabel", card, {
+        Position = UDim2.fromOffset(14, 31), Size = UDim2.new(1, -28, 0, 14), TextSize = 10,
+        TextColor3 = Color3.fromRGB(240, 236, 244), TextTransparency = 0.15, ZIndex = 2,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+    })
+    feature._ui = { Card = card, Stroke = cardStroke, Desc = desc, Hover = false }
+
+    -- the selected theme has a bright thick outline and says "Selected"
+    local function paint(animate)
+        local selected = win._themeName == feature.ThemeName
+        local info = animate and TWEEN_FAST or TWEEN_NOW
+        local hover = feature._ui.Hover
+        tween(cardStroke, info, {
+            Transparency = selected and 0 or (hover and 0.45 or 0.85), Thickness = selected and 2 or 1,
+        })
+        desc.Text = selected and win.Strings.ThemeSelected or win.Strings.ThemeApply
+    end
+    feature._paintTheme = paint
+
+    -- built-in card: no settings, no keybind, nothing else to render
+    feature._render = function() end
+    feature._renderBind = function() end
+    feature._renderHover = function() end
+    feature._onHotkey = function() end
+    feature._onClick = function()
+        win:SetTheme(feature.ThemeName)
+    end
+    card.MouseButton1Click:Connect(function()
+        feature:_onClick()
+    end)
+    card.MouseEnter:Connect(function()
+        feature._ui.Hover = true
+        paint(true)
+    end)
+    card.MouseLeave:Connect(function()
+        feature._ui.Hover = false
+        paint(true)
+    end)
+
+    table.insert(win._themeCards, feature)
+    paint(false)
+end
+
+local function createFeature(section, opts, class, defaultName, builder)
     if type(opts) == "string" then
         opts = { Name = opts }
     end
@@ -2193,6 +2324,8 @@ local function createFeature(section, opts, class, defaultName)
         Callback = opts.Callback,
         OnBind = opts.OnBind,
         Settings = {},
+        ThemeName = opts.ThemeName, -- only for the cards of the built-in themes section
+        BuiltIn = opts.BuiltIn,     -- built-in cards are not saved in configs
     }, class)
     if class == Button then
         feature.IsButton = true
@@ -2205,7 +2338,8 @@ local function createFeature(section, opts, class, defaultName)
 
     table.insert(section.Features, feature)
     table.insert(win._features, feature)
-    buildCard(feature)
+    local build = builder or buildCard
+    build(feature)
     win:_refresh()
     return feature
 end
@@ -2225,6 +2359,96 @@ function Section:AddButton(opts)
     return createFeature(self, opts, Button, "Button")
 end
 
+-- ----------------------------------------------------------------------------
+-- Themes: Window:SetTheme(name) / :GetTheme() / :OnThemeChanged(fn) / :AddThemesSection(opts)
+-- ----------------------------------------------------------------------------
+
+-- Applies a theme: Accent / Accent2 / HeaderFrom / HeaderTo change in the window's theme table and EVERY
+-- UIGradient of the window (cards, toggles, sliders, headers, dropdown lists, notifications...) is recolored.
+-- An unknown (or missing) name means "Classic". Returns true when the theme really changed.
+-- silent = true: OnThemeChanged listeners are not called.
+function Window:SetTheme(name, silent)
+    local def = type(name) == "string" and Library.Themes[name] or nil
+    if not def then
+        name = "Classic"
+        def = Library.Themes.Classic
+    end
+    if name == self._themeName then
+        return false
+    end
+    self._themeName = name
+
+    local theme = self.Theme
+    theme.Accent, theme.Accent2 = def.Accent, def.Accent2
+    theme.HeaderFrom, theme.HeaderTo = def.HeaderFrom, def.HeaderTo
+
+    -- rotations stay as they are, only the colors change
+    local registry = theme._gradients
+    for g, kind in pairs(registry) do
+        if g.Parent == nil then
+            registry[g] = nil -- destroyed
+        elseif kind == "header" then
+            g.Color = ColorSequence.new(theme.HeaderFrom, theme.HeaderTo)
+        else
+            g.Color = ColorSequence.new(theme.Accent, theme.Accent2)
+        end
+    end
+    for _, feature in ipairs(self._features) do
+        if not feature.BuiltIn then
+            feature:_render(true) -- strokes / colors that were set from the old accent
+        end
+    end
+    for _, card in ipairs(self._themeCards) do
+        card._paintTheme(true)
+    end
+    if not silent then
+        for _, fn in ipairs(self._themeListeners) do
+            fire(fn, name, theme)
+        end
+    end
+    return true
+end
+
+function Window:GetTheme()
+    return self._themeName
+end
+
+-- fn(themeName, themeTable) is called after every theme change; returns an object with :Disconnect()
+function Window:OnThemeChanged(fn)
+    table.insert(self._themeListeners, fn)
+    return {
+        Disconnect = function()
+            for i, f in ipairs(self._themeListeners) do
+                if f == fn then
+                    table.remove(self._themeListeners, i)
+                    break
+                end
+            end
+        end,
+    }
+end
+
+-- Enables the built-in themes section: one button per theme (Classic, Bloody, Mint, Sky + your AddTheme ones),
+-- every button has the gradient of its theme as background. Click = SetTheme. It is not saved in configs
+-- (the chosen theme itself is: see GetConfigSettings).
+-- opts: Name (default Strings.Themes), Icon, IconTint, Category. Calling it twice returns the same section.
+function Window:AddThemesSection(opts)
+    opts = opts or {}
+    if self._themesSection then
+        return self._themesSection
+    end
+    local section = self:AddSection({
+        Name = opts.Name or self.Strings.Themes, Icon = opts.Icon, IconTint = opts.IconTint,
+        Category = opts.Category,
+    })
+    section.BuiltIn = true
+    self._themesSection = section
+    for _, name in ipairs(Library.ThemeList) do
+        createFeature(section, { Name = name, ThemeName = name, BuiltIn = true }, Button, name, buildThemeCard)
+    end
+    return section
+end
+
 -- ============================================================================
 -- CreateWindow
 -- ============================================================================
@@ -2234,6 +2458,19 @@ function Library:CreateWindow(opts)
     local win = setmetatable({}, Window)
     win.Name = opts.Name or "Celestial"
     win.Theme = merge(DEFAULT_THEME, opts.Theme)
+    win.Theme._gradients = setmetatable({}, { __mode = "k" }) -- every theme gradient of this window
+    win._themeName = "Classic"
+    win._themeCards = {}
+    win._themeListeners = {}
+    local preset = type(opts.ThemeName) == "string" and Library.Themes[opts.ThemeName] or nil
+    if preset then -- start with another theme: CreateWindow({ ThemeName = "Bloody" })
+        win._themeName = opts.ThemeName
+        win.Theme.Accent, win.Theme.Accent2 = preset.Accent, preset.Accent2
+        win.Theme.HeaderFrom, win.Theme.HeaderTo = preset.HeaderFrom, preset.HeaderTo
+    end
+    if type(opts.OnThemeChange) == "function" then
+        table.insert(win._themeListeners, opts.OnThemeChange)
+    end
     win.Strings = merge(DEFAULT_STRINGS, opts.Strings)
     win.IconAssets = {}
     for name, asset in pairs(opts.Icons or {}) do
