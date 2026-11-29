@@ -41,6 +41,9 @@
     In the GUI, settings of the style that is not selected are hidden (Ghosts: trajectory, count, size, scanner
     tilt only for the Scanner trajectory; Circle: ring offset). Attach(section, { HideUnused = false }) keeps all.
 
+    With Attach the effect uses the colors of the GUI theme and follows it when the theme changes
+    (unless you pass Config = { Colors = {...} }).
+
     Pin a player (e.g. for tests): the effect is shown on him REGARDLESS of the cursor. It works even when
     the function is not started (Start): the effect then lives only as long as the pin.
         fx:Pin(player, 5)      -- 5 seconds; Pin(player) / Pin(player, 0) = until Unpin()
@@ -911,11 +914,17 @@ function TargetESP.Attach(section, opts)
     opts = opts or {}
     local names = merge(DEFAULT_NAMES, opts.Names)
     local config = merge({}, opts.Config)
-    if not config.Colors then
+    local followTheme = config.Colors == nil -- no own colors: the effect uses the colors of the GUI theme
+    if followTheme then
         local theme = section.Window.Theme
         config.Colors = { theme.Accent, theme.Accent2 }
     end
     local fx = TargetESP.new(config)
+    if followTheme then
+        section.Window:OnThemeChanged(function(_, theme)
+            fx:Set("Colors", { theme.Accent, theme.Accent2 })
+        end)
+    end
     local cfg = fx.Config
 
     local feature = section:AddFunction({
