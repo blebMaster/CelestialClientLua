@@ -307,22 +307,23 @@ local function padding(inst, l, r, t, b)
     }, inst)
 end
 
--- Every theme gradient is registered in the window, so SetTheme can recolor all of them at once.
--- kind "accent" = Accent -> Accent2 (cards, toggles, sliders...), kind "header" = HeaderFrom -> HeaderTo
+-- Theme gradients are tagged by their NAME, SetTheme finds them by scanning the descendants of the window:
+--   "ThemeGradient"       = Accent -> Accent2      (cards, sections, toggles, sliders, logo, notifications...)
+--   "ThemeHeaderGradient" = HeaderFrom -> HeaderTo (headers of settings windows, dropdown lists)
+-- (nothing keeps references to the gradients, so they can never get lost; your own UIGradient inside the window
+-- follows the theme too when it has one of these names)
 local function gradient(inst, theme, rotation, kind)
-    kind = kind or "accent"
     local from, to = theme.Accent, theme.Accent2
+    local name = "ThemeGradient"
     if kind == "header" then
         from, to = theme.HeaderFrom, theme.HeaderTo
+        name = "ThemeHeaderGradient"
     end
-    local g = create("UIGradient", {
+    return create("UIGradient", {
+        Name = name,
         Color = ColorSequence.new(from, to),
         Rotation = rotation or 0,
     }, inst)
-    if theme._gradients then
-        theme._gradients[g] = kind
-    end
-    return g
 end
 
 local function tween(inst, info, props)
@@ -2382,15 +2383,12 @@ function Window:SetTheme(name, silent)
     theme.Accent, theme.Accent2 = def.Accent, def.Accent2
     theme.HeaderFrom, theme.HeaderTo = def.HeaderFrom, def.HeaderTo
 
-    -- rotations stay as they are, only the colors change
-    local registry = theme._gradients
-    for g, kind in pairs(registry) do
-        if g.Parent == nil then
-            registry[g] = nil -- destroyed
-        elseif kind == "header" then
-            g.Color = ColorSequence.new(theme.HeaderFrom, theme.HeaderTo)
-        else
-            g.Color = ColorSequence.new(theme.Accent, theme.Accent2)
+    -- every theme gradient inside the window (found by name; rotations stay as they are, only the colors change)
+    for _, d in ipairs(self.Gui:GetDescendants()) do
+        if d.Name == "ThemeGradient" and d:IsA("UIGradient") then
+            d.Color = ColorSequence.new(theme.Accent, theme.Accent2)
+        elseif d.Name == "ThemeHeaderGradient" and d:IsA("UIGradient") then
+            d.Color = ColorSequence.new(theme.HeaderFrom, theme.HeaderTo)
         end
     end
     for _, feature in ipairs(self._features) do
@@ -2458,7 +2456,6 @@ function Library:CreateWindow(opts)
     local win = setmetatable({}, Window)
     win.Name = opts.Name or "Celestial"
     win.Theme = merge(DEFAULT_THEME, opts.Theme)
-    win.Theme._gradients = setmetatable({}, { __mode = "k" }) -- every theme gradient of this window
     win._themeName = "Classic"
     win._themeCards = {}
     win._themeListeners = {}
