@@ -81,6 +81,8 @@
                              Settings = { ["Setting name"] = value } } } } }
                Callbacks are called only for values that really change. What is missing in the table stays as it is.
                Equal names inside one scope get "(2)", "(3)" ... in order of creation. Dividers are not saved.
+               NoConfig = true (in AddSection / AddFunction / AddButton) keeps a section / function out of configs,
+               e.g. the buttons that save and load the configs themselves.
                Custom setting types: add Serialize(setting) -> value and Deserialize(setting, raw) -> ok, value
                to Library.SettingTypes.MyType if their value is not a boolean / number / string.
 
@@ -1357,6 +1359,7 @@ function Window:AddSection(opts)
         Name = opts.Name or "Section",
         Icon = opts.Icon,
         IconTint = opts.IconTint,
+        NoConfig = opts.NoConfig, -- true: the section is not saved in / loaded from configs
         Category = opts.Category,
         Features = {},
         Index = #self.Sections + 1,
@@ -1642,11 +1645,11 @@ local function configItems(win)
     local sections = {}
     local usedSections = {}
     for _, section in ipairs(win.Sections) do
-        if not section.BuiltIn then -- the themes section is not part of configs
+        if not (section.BuiltIn or section.NoConfig) then -- the themes section and NoConfig sections are not part of configs
             local sectionItem = { Key = uniqueKey(usedSections, section.Name), Section = section, Features = {} }
             local usedFeatures = {}
             for _, feature in ipairs(section.Features) do
-                if not feature.BuiltIn then
+                if not (feature.BuiltIn or feature.NoConfig) then
                     local featureItem = { Key = uniqueKey(usedFeatures, feature.Name), Feature = feature, Settings = {} }
                     local usedSettings = {}
                     for _, setting in ipairs(feature.Settings) do
@@ -2327,6 +2330,7 @@ local function createFeature(section, opts, class, defaultName, builder)
         Settings = {},
         ThemeName = opts.ThemeName, -- only for the cards of the built-in themes section
         BuiltIn = opts.BuiltIn,     -- built-in cards are not saved in configs
+        NoConfig = opts.NoConfig,   -- true: this function / button is not saved in / loaded from configs
     }, class)
     if class == Button then
         feature.IsButton = true
