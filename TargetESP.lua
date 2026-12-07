@@ -5,8 +5,13 @@
     Every orb drags a tapering trail behind it. Orbs move on 3D paths (spiral / sine wave / tilted rings)
     at different heights and angles. When the cursor leaves the player, the orbs shrink and fade out.
 
-    Two styles:
+    Three styles:
         "Ghosts"  glowing orbs with trails fly around the target (trajectory: Spiral / Sine / Orbit / Scanner).
+        "Diamond" a 2D frame made of four corner brackets (like the focus frame of a camera, with a gap in the
+                  middle of every side) at the level of the center of the target (HumanoidRootPart). It is a
+                  billboard: it always faces the camera, so it never looks distorted. It rotates around its own
+                  axis (a rotating square looks like a diamond), pulses a little in size and fades in / out
+                  smoothly when the target is acquired / lost.
         "Circle"  a thin horizontal ring around the target slides from the feet to the top of the head and back
                   (sine easing: it slows down at both ends). A skirt of light trails behind the ring: it is
                   opaque near the ring and fades to transparent away from it; while the ring goes up the skirt
@@ -56,12 +61,13 @@
     Methods: :Start() :Stop() :IsRunning() :Pin(player, seconds) :Unpin() :GetPinned()
              :Set(key, value) :Get(key) :GetTarget() :Destroy()
     Options (Config):
-        Style        "Ghosts" | "Circle"   (default "Ghosts")
+        Style        "Ghosts" | "Circle" | "Diamond"   (default "Ghosts")
+        DiamondSize  studs      Diamond: side of the frame (default 6.5)
         CircleOffset studs      Circle: distance of the ring from the model (default 0.6)
         RingThickness studs     Circle: thickness of the ring (default 0.1)
         Count        1..12      Ghosts: number of orbs (default 4)
         Size         studs      Ghosts: orb diameter (default 0.45)
-        Speed        number     rotation / sweep speed, both styles (default 1.6)
+        Speed        number     rotation / sweep speed, all styles (default 1.6)
         TrailLength  seconds    trail lifetime = length of the Circle skirt, both styles (default 0.55)
         Mode         Ghosts trajectory: "Spiral" | "Sine" | "Orbit" | "Scanner"
                      Scanner: all orbs fly around on ONE height (an even ring) and the whole ring slides
@@ -90,6 +96,7 @@ TargetESP.Version = "1.0.0"
 
 local DEFAULTS = {
     Style = "Ghosts",
+    DiamondSize = 6.5,
     CircleOffset = 0.6,
     RingThickness = 0.1,
     Count = 4,
@@ -159,6 +166,15 @@ local function newBlock(parent, name, size, transparency)
     p.Transparency = transparency
     p.Parent = parent
     return p
+end
+
+-- unknown styles mean "Ghosts"
+local function styleOf(cfg)
+    local style = cfg.Style
+    if style == "Circle" or style == "Diamond" then
+        return style
+    end
+    return "Ghosts"
 end
 
 -- NumberSequence from { {time, transparency}, ... } faded by k (0 = invisible, 1 = as designed)
@@ -332,7 +348,9 @@ function TargetESP:Set(key, value)
     elseif key == "TrailLength" then
         self:_eachGroup(function(group)
             for _, orb in ipairs(group.Orbs) do
-                orb.Trail.Lifetime = value
+                if orb.Trail then -- the Diamond style has no trails
+                    orb.Trail.Lifetime = value
+                end
             end
         end)
     elseif key == "ColorMode" or key == "Colors" then
@@ -472,6 +490,12 @@ function TargetESP:_groupColor(g, index)
 end
 
 function TargetESP:_applyColor(orb, color)
+    if orb.Frames then -- a corner of the Diamond: a few UI frames
+        for _, frame in ipairs(orb.Frames) do
+            frame.BackgroundColor3 = color
+        end
+        return
+    end
     orb.Core.Color = color
     if orb.Halo then
         orb.Halo.Color = color
@@ -496,7 +520,7 @@ function TargetESP:_spawn(target, alpha)
     folder.Parent = self:_getFolder()
 
     local group = {
-        Style = cfg.Style == "Circle" and "Circle" or "Ghosts",
+        Style = styleOf(cfg),
         Player = target.Player,
         Character = target.Character,
         Root = target.Root,
@@ -515,6 +539,8 @@ function TargetESP:_spawn(target, alpha)
 
     if group.Style == "Circle" then
         self:_buildCircle(group, extents)
+    elseif group.Style == "Diamond" then
+        self:_buildDiamond(group)
     else
         self:_buildGhosts(group)
     end
@@ -581,6 +607,88 @@ function TargetESP:_buildCircle(group, extents)
         group.Light.Shadows = false
         group.Light.Color = self:_groupColor(group, 1)
         group.Light.Parent = group.LightPart
+    end
+end
+
+-- "Diamond": four corner brackets in a BillboardGui (it always faces the camera). Every bracket is two rounded
+-- bars; with Glow every bar has two wider translucent copies behind it (the soft glow of the picture).
+local DIAMOND_ARM, DIAMOND_THICK, DIAMOND_MARGIN = 0.32, 0.085, 0.02 -- fractions of the frame (arms < 0.5: gaps)
+local DIAMOND_PAD = 1.5 -- the billboard is larger than the frame so that its rotated corners are never cut off
+local DIAMOND_CORNERS = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 } } -- top-left, top-right, bottom-right, bottom-left
+local DIAMOND_LAYERS = { { 0.07, 0.88 }, { 0.03, 0.72 }, { 0, 0.05 } } -- { extra thickness, transparency }
+
+function TargetESP:_buildDiamond(group)
+    local cfg = self.Config
+    -- an invisible anchor part at the center of the target; the BillboardGui is attached to it
+    local holder = newBlock(group.Folder, "Diamond", Vector3.new(0.2, 0.2, 0.2), 1)
+    holder.CFrame = CFrame.new(group.Center)
+    group.Holder = holder
+
+    local size = cfg.DiamondSize
+    local billboard = Instance.new("BillboardGui")
+    billboard.Name = "Billboard"
+    billboard.Adornee = holder
+    billboard.AlwaysOnTop = false -- hidden behind walls like everything else here
+    billboard.LightInfluence = 0
+    billboard.Size = UDim2.fromScale(size * DIAMOND_PAD, size * DIAMOND_PAD) -- scale of a BillboardGui = studs
+    billboard.Parent = holder
+    group.Billboard = billboard
+
+    local rotor = Instance.new("Frame") -- this frame rotates around its own axis
+    rotor.Name = "Rotor"
+    rotor.AnchorPoint = Vector2.new(0.5, 0.5)
+    rotor.Position = UDim2.fromScale(0.5, 0.5)
+    rotor.Size = UDim2.fromScale(1 / DIAMOND_PAD, 1 / DIAMOND_PAD)
+    rotor.BackgroundTransparency = 1
+    rotor.BorderSizePixel = 0
+    rotor.Parent = billboard
+    group.Rotor = rotor
+    group.Pulse = Instance.new("UIScale") -- the pulsing
+    group.Pulse.Parent = rotor
+
+    local layers = cfg.Glow and DIAMOND_LAYERS or { DIAMOND_LAYERS[3] }
+    local arm, thick, margin = DIAMOND_ARM, DIAMOND_THICK, DIAMOND_MARGIN
+    for i, anchor in ipairs(DIAMOND_CORNERS) do
+        local ax, ay = anchor[1], anchor[2]
+        local corner = { Frames = {}, Bases = {} }
+        for _, layer in ipairs(layers) do
+            local extra, base = layer[1], layer[2]
+            for arm_i = 1, 2 do -- 1 = horizontal arm of the bracket, 2 = vertical arm
+                local w, h, cx, cy
+                if arm_i == 1 then
+                    w, h = arm + 2 * extra, thick + 2 * extra
+                    cx = ax == 0 and (margin + arm / 2) or (1 - margin - arm / 2)
+                    cy = ay == 0 and (margin + thick / 2) or (1 - margin - thick / 2)
+                else
+                    w, h = thick + 2 * extra, arm + 2 * extra
+                    cx = ax == 0 and (margin + thick / 2) or (1 - margin - thick / 2)
+                    cy = ay == 0 and (margin + arm / 2) or (1 - margin - arm / 2)
+                end
+                local frame = Instance.new("Frame")
+                frame.AnchorPoint = Vector2.new(0.5, 0.5)
+                frame.Position = UDim2.fromScale(cx, cy)
+                frame.Size = UDim2.fromScale(w, h)
+                frame.BackgroundTransparency = 1 -- faded in by the update
+                frame.BorderSizePixel = 0
+                frame.Parent = rotor
+                local round = Instance.new("UICorner") -- rounded ends
+                round.CornerRadius = UDim.new(0.5, 0)
+                round.Parent = frame
+                corner.Frames[#corner.Frames + 1] = frame
+                corner.Bases[frame] = base
+            end
+        end
+        group.Orbs[i] = corner
+        self:_applyColor(corner, self:_orbColor(i, #DIAMOND_CORNERS))
+    end
+
+    if cfg.Glow then
+        group.Light = Instance.new("PointLight")
+        group.Light.Range = 8
+        group.Light.Brightness = 1.2
+        group.Light.Shadows = false
+        group.Light.Color = self:_orbColor(1, #DIAMOND_CORNERS)
+        group.Light.Parent = holder
     end
 end
 
@@ -693,8 +801,42 @@ function TargetESP:_updateGroup(g, dt)
     local t = self._time * cfg.Speed
     if g.Style == "Circle" then
         self:_updateCircle(g, eased, t)
+    elseif g.Style == "Diamond" then
+        self:_updateDiamond(g, eased, t)
     else
         self:_updateGhosts(g, eased, t)
+    end
+end
+
+function TargetESP:_updateDiamond(g, eased, t)
+    local cfg = self.Config
+    g.Holder.CFrame = CFrame.new(g.Center) -- the center of the target; the BillboardGui itself turns to the camera
+    local size = cfg.DiamondSize
+    g.Billboard.Size = UDim2.fromScale(size * DIAMOND_PAD, size * DIAMOND_PAD)
+    g.Rotor.Rotation = (t * 40) % 360 -- turns around its own axis
+    -- pulses a little in size; while it fades in it also "pops" from a slightly smaller size
+    g.Pulse.Scale = (1 + 0.07 * math.sin(self._time * 3.2)) * (0.8 + 0.2 * eased)
+
+    if cfg.ColorMode == "Rainbow" then
+        for i, corner in ipairs(g.Orbs) do
+            self:_applyColor(corner, self:_orbColor(i, #g.Orbs))
+        end
+        if g.Light then
+            g.Light.Color = self:_orbColor(1, #g.Orbs)
+        end
+    end
+
+    -- appears / disappears smoothly (alpha), only while the fade is running
+    if g.FadeApplied ~= eased then
+        g.FadeApplied = eased
+        for _, corner in ipairs(g.Orbs) do
+            for _, frame in ipairs(corner.Frames) do
+                frame.BackgroundTransparency = 1 - (1 - corner.Bases[frame]) * eased
+            end
+        end
+    end
+    if g.Light then
+        g.Light.Brightness = 1.2 * eased
     end
 end
 
@@ -791,7 +933,7 @@ end
 
 -- a fading group of the same player can be brought back instead of starting a second effect on him
 function TargetESP:_revive(target)
-    local style = self.Config.Style == "Circle" and "Circle" or "Ghosts"
+    local style = styleOf(self.Config)
     for i, g in ipairs(self._dying) do
         if g.Character == target.Character and g.Style == style then
             table.remove(self._dying, i)
@@ -897,6 +1039,8 @@ local DEFAULT_NAMES = {
     Style = "Режим",
     Ghosts = "Призраки",
     Circle = "Круг",
+    Diamond = "Ромб",
+    DiamondSize = "Размер ромба",
     Offset = "Отступ кольца",
     Tilt = "Наклон сканера",
     TiltSuffix = "°",
@@ -943,25 +1087,29 @@ function TargetESP.Attach(section, opts)
 
     -- settings that belong to one style only are hidden while the other style is selected
     -- (Show property of CelestialLib settings). Pass HideUnused = false to keep everything visible.
-    local pathDD, countSl, sizeSl, offsetSl, tiltSl
+    local pathDD, countSl, sizeSl, offsetSl, tiltSl, diamondSl, trailSl
     local function refresh()
         if opts.HideUnused == false then
             return
         end
-        local circle = cfg.Style == "Circle"
-        pathDD.Show = not circle
-        countSl.Show = not circle
-        sizeSl.Show = not circle
-        tiltSl.Show = not circle and cfg.Mode == "Scanner"
-        offsetSl.Show = circle
+        local style = cfg.Style
+        local ghosts = style ~= "Circle" and style ~= "Diamond"
+        pathDD.Show = ghosts
+        countSl.Show = ghosts
+        sizeSl.Show = ghosts
+        tiltSl.Show = ghosts and cfg.Mode == "Scanner"
+        offsetSl.Show = style == "Circle"
+        diamondSl.Show = style == "Diamond"
+        trailSl.Show = style ~= "Diamond" -- the diamond has no trail
     end
 
     feature:AddDropdown({
         Name = names.Style,
-        Options = { names.Ghosts, names.Circle },
-        Default = ({ Ghosts = names.Ghosts, Circle = names.Circle })[cfg.Style],
+        Options = { names.Ghosts, names.Circle, names.Diamond },
+        Default = ({ Ghosts = names.Ghosts, Circle = names.Circle, Diamond = names.Diamond })[cfg.Style],
         Callback = function(value)
-            fx:Set("Style", value == names.Circle and "Circle" or "Ghosts")
+            local map = { [names.Ghosts] = "Ghosts", [names.Circle] = "Circle", [names.Diamond] = "Diamond" }
+            fx:Set("Style", map[value] or "Ghosts")
             refresh()
         end,
     })
@@ -1001,7 +1149,7 @@ function TargetESP.Attach(section, opts)
         Name = names.Speed, Min = 0.5, Max = 5, Default = cfg.Speed, Increment = 0.1,
         Callback = function(v) fx:Set("Speed", v) end,
     })
-    feature:AddSlider({
+    trailSl = feature:AddSlider({
         Name = names.Trail, Min = 0.1, Max = 1.5, Default = cfg.TrailLength, Increment = 0.05,
         Suffix = names.TrailSuffix,
         Callback = function(v) fx:Set("TrailLength", v) end,
@@ -1009,6 +1157,10 @@ function TargetESP.Attach(section, opts)
     offsetSl = feature:AddSlider({
         Name = names.Offset, Min = 0, Max = 3, Default = cfg.CircleOffset, Increment = 0.1,
         Callback = function(v) fx:Set("CircleOffset", v) end,
+    })
+    diamondSl = feature:AddSlider({
+        Name = names.DiamondSize, Min = 2, Max = 14, Default = cfg.DiamondSize, Increment = 0.5, Suffix = " st",
+        Callback = function(v) fx:Set("DiamondSize", v) end,
     })
     tiltSl = feature:AddSlider({
         Name = names.Tilt, Min = 0, Max = 15, Default = cfg.ScannerTilt, Increment = 0.5,
