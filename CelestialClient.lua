@@ -201,6 +201,10 @@ OnlyCritKillAura = KillAura:AddToggle({
     Name = "Only Crits",
     Default = false,
 })
+KillAuraDist = KillAura:AddSlider({
+    Name = "Distance",
+    Min = 5, Max = 20, Default = 15, Increment = 1,
+})
 
 
 
@@ -240,7 +244,7 @@ RunService.Heartbeat:Connect(function()
     if not KillAura:Get() then return end
     local time = os.clock()
     if time < nextKillAuraAttack then return end
-    local target = getClosestPlayer(15)
+    local target = getClosestPlayer(KillAuraDist:Get())
     if not target then return end
     local EnemyChar = target.Character
     if not EnemyChar or not EnemyChar:GetAttribute("Alive") then return end
