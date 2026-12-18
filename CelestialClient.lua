@@ -1,9 +1,15 @@
+if not game:IsLoaded() then
+	game.Loaded:Wait()
+end
+
+
 local Library = loadstring(game:HttpGet("https://raw.githubusercontent.com/blebMaster/CelestialClientLua/refs/heads/main/CelestialLibrary"))()
 local TargetESP = loadstring(game:HttpGet("https://raw.githubusercontent.com/blebMaster/CelestialClientLua/refs/heads/main/TargetESP.lua"))()
 
 
 local Players = game:GetService("Players")
 local plr = Players.LocalPlayer
+local camera = workspace.CurrentCamera
 local RunService = game:GetService("RunService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Lighting = game:GetService("Lighting")
@@ -17,6 +23,8 @@ local Config = require(ReplicatedStorage.GameShared.Settings.Config)
 local triggerBot = false
 local nextTriggerBotAtack = 0
 local TriggerBotAttackCooldown = 0.5
+local nextKillAuraAttack = 0
+local KillAuraAttackCooldown = 0.5
 local OnlyCritsForTriggerBot = false    
 local MaceAutoSwapTriggerBot = false
 local weapons = {"netherite_sword","mace","netherite_spear","diamond_spear","netherite_axe","trident_in_hand","diamond_sword","iron_sword"}
@@ -26,6 +34,15 @@ local AutoTotem = false
 local lastSwap = 0
 local WindchargeUnderfoot = false
 local WindchargeJumpBeforeUse = false
+
+
+--AIM ASSIST
+local MAX_DISTANCE = 30
+local FOV_RADIUS = 200
+local SMOOTHNESS = 0.15 
+local TARGET_PART = "Head" 
+
+
 
 local HttpService = game:GetService("HttpService")
 
@@ -38,6 +55,7 @@ local function ensureFolder()
         makefolder(FOLDER)
     end
 end
+ensureFolder()
 
 
 local function cleanName(name)
@@ -67,11 +85,13 @@ local Window = Library:CreateWindow({
 local Utils = Window:AddSection({ Name = "Utils", Category = "Main" })
 local Combat = Window:AddSection({ Name = "Combat" })
 local Visual = Window:AddSection({ Name = "Visual" })
+local Themes = Window:AddThemesSection({ Name = "Themes" })
 local Configs = Window:AddSection({ Name = "Configs", Category = "Others" })
 TargetESP.Attach(Visual)
 
 for i, upval in ipairs(getupvalues(Net.send)) do
     if typeof(upval) == "function" then
+        local name = debug.info(upval, "n")
         hookfunction(upval, newcclosure(function()
             return false
         end))
@@ -144,21 +164,103 @@ ReachSlider = ReachFunc:AddSlider({
 })
 
 
+AimAssist = Combat:AddFunction({
+    Name = "Aim Assist",
+    Description = "помогает наводиться на противника",
+})
 
-local oldPick = World.pick
-World.pick = function(origin, dir, reach, padding)
-    local newReach = reach + ReachDist
-    return oldPick(origin, dir, newReach, padding)
+SmoothnessSlider = AimAssist:AddSlider({
+    Name = "Strength/SMOOTHNESS",
+    Min = 0, Max = 1, Default = SMOOTHNESS, Increment = 0.05,
+    Callback = function(value)
+        SMOOTHNESS = value
+    end,
+})
+AimAssistDistSlider = AimAssist:AddSlider({
+    Name = "Distance",
+    Min = 5, Max = 100, Default = MAX_DISTANCE, Increment = 5,
+    Callback = function(value)
+        MAX_DISTANCE = value
+    end,
+})
+FovAimAssistSlider = AimAssist:AddSlider({
+    Name = "Fov",
+    Min = 5, Max = 360, Default = FOV_RADIUS, Increment = 5,
+    Callback = function(value)
+        FOV_RADIUS = value
+    end,
+})
+
+
+KillAura = Combat:AddFunction({
+    Name = "Kill Aura",
+    Description = "та самая имбовая килл аура целки",
+})
+
+OnlyCritKillAura = KillAura:AddToggle({
+    Name = "Only Crits",
+    Default = false,
+})
+
+
+
+
+
+local function getClosestPlayer(dist)
+	local closestTarget = nil
+	local shortestDistance = dist or math.huge
+
+	local myRoot = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+	if not myRoot then
+		return nil
+	end
+
+	for _, player in ipairs(Players:GetPlayers()) do
+		if player == plr then
+			continue
+		end
+
+		local character = player.Character
+		local targetPart = character and character:FindFirstChild("HumanoidRootPart")
+		if targetPart and character:GetAttribute("Alive") then
+			local distToTarget = (targetPart.Position - myRoot.Position).Magnitude
+			if distToTarget <= shortestDistance then
+				shortestDistance = distToTarget
+				closestTarget = player
+			end
+		end
+	end
+
+	return closestTarget
 end
 
 
-
-local oldRayBox = World.rayBox
-World.rayBox = function(origin, dir, feet, height, padding, width)
-    local newHeight = height * HitBoxExpansion
-    local newWidth = (width or 0.6) * HitBoxExpansion
-    return oldRayBox(origin, dir, feet, newHeight, padding, newWidth)
-end
+--Kill aura RunService
+RunService.Heartbeat:Connect(function()
+    if not KillAura:Get() then return end
+    local time = os.clock()
+    if time < nextKillAuraAttack then return end
+    local target = getClosestPlayer(15)
+    if not target then return end
+    local EnemyChar = target.Character
+    if not EnemyChar or not EnemyChar:GetAttribute("Alive") then return end
+    if not (Hands.strength() > 0.92) then return end
+    if not CharHaveWeapon() then return end
+    local sprint =  Controller.state.sprinting
+    local HRP = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+    if not HRP then return end
+    local falling =  HRP.AssemblyLinearVelocity.Y < -1
+    if OnlyCritKillAura:Get() and not falling then return end
+    mouse1click()
+    Controller.state.sprinting = false
+    Net.send({
+        a = "attack",
+        target = EnemyChar:GetAttribute("EntityId"),
+        st = Controller.state
+    })
+    task.delay(0.1 ,function() Controller.state.sprinting = sprint end)
+    nextKillAuraAttack = time + KillAuraAttackCooldown
+end)       
 
 
 
@@ -182,7 +284,7 @@ RunService.RenderStepped:Connect(function()
         end
         local sprint =  Controller.state.sprinting
         if MaceAutoSwapTriggerBot then
-            local Falling = Controller.state and Controller.state.fallDistance >= 2.5
+            local Falling = Controller.state and Controller.state.fallDistance >= 1.5
             if Falling then 
                 local MaceSlot = getSlotByName("mace")
                 local SlotNow = Hands.inv.selected
@@ -231,6 +333,25 @@ RunService.RenderStepped:Connect(function()
         end
     end    
 end)
+
+
+
+local oldPick = World.pick
+World.pick = function(origin, dir, reach, padding)
+    local newReach = reach + ReachDist
+    return oldPick(origin, dir, newReach, padding)
+end
+
+
+
+local oldRayBox = World.rayBox
+World.rayBox = function(origin, dir, feet, height, padding, width)
+    local newHeight = height * HitBoxExpansion
+    local newWidth = (width or 0.6) * HitBoxExpansion
+    return oldRayBox(origin, dir, feet, newHeight, padding, newWidth)
+   
+    
+end
 
 
 SpeedMultiplierFunc = Utils:AddFunction({
@@ -504,7 +625,6 @@ function UseWindCharge()
     local Controllerlook = Controller.look()
     if WindchargeUnderfoot then
         Controllerlook = Vector3.new(0, -1, 0)
-        print(tostring(Controllerlook))
     end  
     if windChargeSlot ~= prevSlot then  Hands.select(windChargeSlot) end
       
@@ -709,6 +829,70 @@ function enableCanQueryForAllPlayers()
 		end
 	end
 end
+
+
+local function getClosestTarget()
+	local closestTarget = nil
+	local shortestDistance = FOV_RADIUS
+	local screenCenter = Vector2.new(camera.ViewportSize.X / 2, camera.ViewportSize.Y / 2)
+
+	for _, player in ipairs(Players:GetPlayers()) do
+        if player == plr then continue end
+		if player.Character then
+			local targetPart = player.Character:FindFirstChild(TARGET_PART)
+			local humanoid = player.Character:FindFirstChildOfClass("Humanoid")
+
+			if targetPart and humanoid and humanoid.Health > 0 and player.Character:GetAttribute("Alive") then
+				local worldDistance = (targetPart.Position - camera.CFrame.Position).Magnitude
+				
+				if worldDistance <= MAX_DISTANCE then
+					local screenPoint, onScreen = camera:WorldToViewportPoint(targetPart.Position)
+					
+					if onScreen then
+						local screenVector = Vector2.new(screenPoint.X, screenPoint.Y)
+						local distanceFromCenter = (screenVector - screenCenter).Magnitude
+
+						if distanceFromCenter < shortestDistance then
+							shortestDistance = distanceFromCenter
+							closestTarget = targetPart
+						end
+					end
+				end
+			end
+		end
+	end
+	return closestTarget
+end
+
+
+local function wrapAngle(a)
+	return (a + math.pi) % (2 * math.pi) - math.pi
+end
+
+
+RunService:BindToRenderStep("AimAssistStep", Enum.RenderPriority.Camera.Value, function()
+	if not AimAssist:Get() then
+		return
+	end
+
+	local target = getClosestTarget()
+	if not target then
+		return
+	end
+
+	local lookCF = CFrame.lookAt(camera.CFrame.Position, target.Position)
+	local targetPitch, targetYaw = lookCF:ToEulerAnglesYXZ()
+
+	local dyaw = wrapAngle(targetYaw - Controller.yaw)
+	Controller.yaw = Controller.yaw + dyaw * SMOOTHNESS
+	Controller.pitch = math.clamp(
+		Controller.pitch + (targetPitch - Controller.pitch) * SMOOTHNESS,
+		-math.pi / 2,
+		math.pi / 2
+	)
+end)
+
+
 
 task.spawn(function()
     while task.wait(2) do
