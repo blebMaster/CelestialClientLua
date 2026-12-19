@@ -20,6 +20,7 @@ local Hands = require(PlayerScripts.Player.Hands)
 local Net = require(PlayerScripts.Core.Net)
 local Input = require(PlayerScripts.Core.Input)
 local Config = require(ReplicatedStorage.GameShared.Settings.Config)
+local BLOCK = Config.BLOCK
 local triggerBot = false
 local nextTriggerBotAtack = 0
 local TriggerBotAttackCooldown = 0.5
@@ -81,17 +82,15 @@ local Window = Library:CreateWindow({
     Logo = "rbxassetid://132565077273663",
 })
 
-
-local Utils = Window:AddSection({ Name = "Utils", Category = "Main" })
-local Combat = Window:AddSection({ Name = "Combat" })
-local Visual = Window:AddSection({ Name = "Visual" })
-local Themes = Window:AddThemesSection({ Name = "Themes" })
-local Configs = Window:AddSection({ Name = "Configs", Category = "Others" })
+local Combat = Window:AddSection({ Name = "Combat", Icon = "rbxassetid://128213719489915", Category = "Основнные" })
+local Visual = Window:AddSection({ Name = "Render", Icon = "rbxassetid://83655991816770" })
+local Utils = Window:AddSection({ Name = "Utils", Icon = "rbxassetid://115091939700575" })
+local Configs = Window:AddSection({ Name = "Configs", Category = "Другие", Icon = "rbxassetid://139989978481768" })
+local Themes = Window:AddThemesSection({ Name = "Themes" , Icon = "rbxassetid://83838194351904"})
 TargetESP.Attach(Visual)
 
 for i, upval in ipairs(getupvalues(Net.send)) do
     if typeof(upval) == "function" then
-        local name = debug.info(upval, "n")
         hookfunction(upval, newcclosure(function()
             return false
         end))
@@ -203,14 +202,16 @@ OnlyCritKillAura = KillAura:AddToggle({
 })
 KillAuraDist = KillAura:AddSlider({
     Name = "Distance",
-    Min = 5, Max = 20, Default = 15, Increment = 1,
+    Min = 5, Max = 15, Default = 10, Increment = 1,
+})
+KillAuraRotationMode = KillAura:AddDropdown({
+    Name = "Выбери конфиг",
+    Options = {"Snap", "Silent"},
+    Default = "Snap"
 })
 
 
-
-
-
-local function getClosestPlayer(dist)
+local function getClosestCharacter(dist)
 	local closestTarget = nil
 	local shortestDistance = dist or math.huge
 
@@ -230,13 +231,89 @@ local function getClosestPlayer(dist)
 			local distToTarget = (targetPart.Position - myRoot.Position).Magnitude
 			if distToTarget <= shortestDistance then
 				shortestDistance = distToTarget
-				closestTarget = player
+				closestTarget = character
 			end
 		end
 	end
 
+
+	local gameWorld = Workspace:FindFirstChild("GameWorld")
+	local dummiesFolder = gameWorld and gameWorld:FindFirstChild("Dummies")
+
+	if dummiesFolder then
+		for _, dummy in ipairs(dummiesFolder:GetChildren()) do
+			local targetPart = dummy:FindFirstChild("HumanoidRootPart")
+	
+			if targetPart and dummy:GetAttribute("Alive") then
+				local distToTarget = (targetPart.Position - myRoot.Position).Magnitude
+				if distToTarget <= shortestDistance then
+					shortestDistance = distToTarget
+					closestTarget = dummy
+				end
+			end
+		end
+	end
 	return closestTarget
 end
+
+
+local function anglesToLookVector(yaw, pitch)
+    return CFrame.fromEulerAnglesYXZ(pitch, yaw, 0).LookVector
+end
+
+local function worldPosToAngles(targetWorldPos)
+    local eyeBlockPos = Controller.eye()
+    if not eyeBlockPos then return end
+
+    local eyeWorldPos = eyeBlockPos * BLOCK
+    local targetDir = (targetWorldPos - eyeWorldPos).Unit
+    local currentDir = Controller.look()
+
+
+    local currentCF = CFrame.lookAt(Vector3.zero, currentDir)
+    local targetCF = CFrame.lookAt(Vector3.zero, targetDir)
+    local newDir = currentCF:Lerp(targetCF, 1).LookVector
+    local newYaw =  math.atan2(-newDir.X, -newDir.Z)
+    local newPitch =  math.asin(math.clamp(newDir.Y, -1, 1))
+    return newYaw, newPitch
+end
+
+local function worldPosToLookVector(targetWorldPos)
+    local eyeBlockPos = Controller.eye()
+    if not eyeBlockPos then 
+        return nil 
+    end
+
+    local eyeWorldPos = eyeBlockPos * BLOCK
+    
+
+    return (targetWorldPos - eyeWorldPos).Unit
+end
+
+
+
+
+local function LookAt(targetWorldPos)
+    local eyeBlockPos = Controller.eye()
+    if not eyeBlockPos then return end
+
+    local eyeWorldPos = eyeBlockPos * BLOCK
+    local targetDir = (targetWorldPos - eyeWorldPos).Unit
+    local currentDir = Controller.look()
+
+
+    local currentCF = CFrame.lookAt(Vector3.zero, currentDir)
+    local targetCF = CFrame.lookAt(Vector3.zero, targetDir)
+    local newDir = currentCF:Lerp(targetCF, 1).LookVector
+    local newYaw =  math.atan2(-newDir.X, -newDir.Z)
+    local newPitch =  math.asin(math.clamp(newDir.Y, -1, 1))
+    Controller.yaw = newYaw
+    Controller.pitch = newPitch
+    return newYaw, newPitch
+end
+
+
+
 
 
 --Kill aura RunService
@@ -244,29 +321,50 @@ RunService.Heartbeat:Connect(function()
     if not KillAura:Get() then return end
     local time = os.clock()
     if time < nextKillAuraAttack then return end
-    local target = getClosestPlayer(KillAuraDist:Get())
-    if not target then return end
-    local EnemyChar = target.Character
+    local EnemyChar = getClosestCharacter(KillAuraDist:Get())
     if not EnemyChar or not EnemyChar:GetAttribute("Alive") then return end
     if not (Hands.strength() > 0.92) then return end
     if not CharHaveWeapon() then return end
-    local sprint =  Controller.state.sprinting
     local HRP = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
     if not HRP then return end
     local falling =  HRP.AssemblyLinearVelocity.Y < -1
     if OnlyCritKillAura:Get() and not falling then return end
-    mouse1click()
+    local sprint =  Controller.state.sprinting
+    local state = Controller.state
     Controller.state.sprinting = false
+    local enemyPos = EnemyChar:FindFirstChild("HumanoidRootPart").Position
+    nextKillAuraAttack = time + KillAuraAttackCooldown
+    if KillAuraRotationMode:Get() == "Snap" then
+        LookAt(enemyPos)
+        mouse1click()
+    elseif  KillAuraRotationMode:Get() == "Silent" then
+        local yaw,pitch = worldPosToAngles(enemyPos)
+        if not yaw or not pitch then return end
+        local targetLook = anglesToLookVector(yaw,pitch)
+        local CorrectSt = {
+            pos = state.pos,
+            vel = state.vel,
+            look = targetLook,
+            ground = state.onGround,
+            sprint = false,
+            gliding = state.gliding,
+            water = state.inWater,
+            fall = state.fallDistance,
+            predicted = true,
+            swap = false
+        }
+    end    
+    local targetlook = worldPosToLookVector(enemyPos)
+    state.look = targetlook
+   
     Net.send({
         a = "attack",
         target = EnemyChar:GetAttribute("EntityId"),
-        st = Controller.state
+        st = CorrectSt
     })
     task.delay(0.1 ,function() Controller.state.sprinting = sprint end)
-    nextKillAuraAttack = time + KillAuraAttackCooldown
-end)       
-
-
+    
+end)    
 
 
 RunService.RenderStepped:Connect(function()
@@ -583,6 +681,38 @@ function AutoPearlCatch()
 end
 
 
+SpearDashFunc = Utils:AddFunction({
+    Name = "Spear Dash",
+    Description = "При нажатии на горячую клавишу делает рывок копьем",
+})
+
+SpearDashBind = SpearDashFunc:AddKeybind({
+    Name = "Кнопка активации",
+    Pressed = function() 
+        if SpearDashFunc:Get() then AutoSpearDash() end
+    end,
+})
+
+function AutoSpearDash()
+    local prevSlot = Hands.inv.selected
+    local spearSlot = getSlotByName("spear","lunge")
+    if not spearSlot then 
+        Window:Notify({
+            title = "Spear Dash Bind",
+            content = "You dont have Spear with lunge in hotbar",
+            duration = 5,
+        })
+        return
+    end
+    if spearSlot ~= prevSlot then  Hands.select(spearSlot) end
+    Net.send({
+        a = "jab",
+        st =  Controller.state
+    })
+    Hands.select(prevSlot)
+end
+
+
 
 
 WindchargeBindFunc = Utils:AddFunction({
@@ -644,7 +774,7 @@ function UseWindCharge()
 
     if WindchargeJumpBeforeUse then
     task.delay(0.2, function()
-        keytap(0x20)
+        
     end)
     end
     
@@ -810,10 +940,15 @@ function CharHaveWeapon()
 end
 
 
-function getSlotByName(ItemName)
+function getSlotByName(ItemName,lookingForEnch)
     for slot = 1, 9 do
         local item = Hands.inv.hotbar[slot]
         if item and item.id:find(ItemName) then
+            if lookingForEnch and item.ench and item.ench[lookingForEnch] then
+                return slot
+            else
+                continue
+            end
             return slot
         end
     end   
@@ -894,6 +1029,7 @@ RunService:BindToRenderStep("AimAssistStep", Enum.RenderPriority.Camera.Value, f
 		-math.pi / 2,
 		math.pi / 2
 	)
+    print(SMOOTHNESS)
 end)
 
 
